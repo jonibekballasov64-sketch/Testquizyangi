@@ -29,6 +29,10 @@ function shuffleArray(arr) {
   return a;
 }
 
+function displayName(user) {
+  return [user.first_name, user.last_name].filter(Boolean).join(' ') || (user.username ? '@' + user.username : String(user.id));
+}
+
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 function parseQuestions(rawText) {
@@ -312,13 +316,13 @@ const pollMeta = new Map(); // poll_id -> meta
 // ==================== YAKKA (DM) REJIM ====================
 const dmSessions = new Map(); // userId -> session
 
-async function startDmQuiz(userId, quizId) {
+async function startDmQuiz(userId, quizId, username) {
   const quiz = await loadQuiz(quizId);
   if (!quiz) return bot.telegram.sendMessage(userId, 'Test topilmadi.');
   const questions = buildRuntimeQuestions(quiz);
   dmSessions.set(userId, {
     quizId, title: quiz.title, questions, index: 0, score: 0,
-    timer: quiz.timer_seconds, missStreak: 0
+    timer: quiz.timer_seconds, missStreak: 0, username
   });
 
   await bot.telegram.sendMessage(
@@ -417,7 +421,7 @@ async function advanceDm(userId) {
     dmSessions.delete(userId);
     await pool.query(
       'INSERT INTO attempts (quiz_id, user_id, username, score, total) VALUES ($1,$2,$3,$4,$5)',
-      [session.quizId, userId, null, session.score, session.questions.length]
+      [session.quizId, userId, session.username, session.score, session.questions.length]
     );
     return bot.telegram.sendMessage(userId, `🏁 Test yakunlandi.\nNatija: ${session.score}/${session.questions.length}`);
   }
@@ -479,7 +483,7 @@ bot.action(/group_ready_(\d+)_(-?\d+)/, async (ctx) => {
     await bot.telegram.editMessageText(
       chatId, room.messageId, undefined,
       `🎯 Test boshlanmoqchi!\n\nIshtirok etish uchun "Tayyorman" tugmasini bosing (kamida 2 kishi kerak).\n\n👥 Tayyor: ${room.participants.size}`,
-      Markup.inlineKeyboard([[Markup.button.callback('✅ Tayyorman', `group_ready_${room.quizId}_${chatId}`)]]).reply_markup
+      Markup.inlineKeyboard([[Markup.button.callback('✅ Tayyorman', `group_ready_${room.quizId}_${chatId}`)]])
     );
   } catch (e) {}
 
@@ -553,7 +557,7 @@ bot.on('poll_answer', async (ctx) => {
 
   if (meta.mode === 'group') {
     const userId = answer.user.id;
-    const username = [answer.user.first_name, answer.user.last_name].filter(Boolean).join(' ') || (answer.user.username ? '@' + answer.user.username : String(userId));
+    const username = displayName(answer.user);
     const isCorrect = answer.option_ids.includes(meta.correctIndex);
     if (!meta.scores.has(userId)) meta.scores.set(userId, { score: 0, username });
     if (isCorrect) meta.scores.get(userId).score++;
@@ -572,14 +576,35 @@ bot.action(/share_(\d+)/, async (ctx) => {
 bot.action(/stats_(\d+)/, async (ctx) => {
   await ctx.answerCbQuery();
   const quizId = parseInt(ctx.match[1], 10);
+
   const { rows } = await pool.query(
-    'SELECT COUNT(*) AS attempts, AVG(score::float/total) AS avg_ratio FROM attempts WHERE quiz_id = $1',
+    `SELECT DISTINCT ON (user_id) user_id, username, score, total
+     FROM attempts
+     WHERE quiz_id = $1
+     ORDER BY user_id, taken_at ASC`,
     [quizId]
   );
-  const r = rows[0];
-  if (!r || r.attempts === '0') return ctx.reply('Hali hech kim bu testni topshirmagan.');
-  const avgPct = Math.round((r.avg_ratio || 0) * 100);
-  await ctx.reply(`📊 Statistika:\nUrinishlar: ${r.attempts}\nO'rtacha natija: ${avgPct}%`);
+
+  if (rows.length === 0) return ctx.reply('Hali hech kim bu testni topshirmagan.');
+
+  const total = rows[0].total;
+  const avgScore = rows.reduce((sum, r) => sum + r.score, 0) / rows.length;
+  const avgPct = Math.round((avgScore / total) * 100);
+  const best = rows.reduce((a, b) => (b.score > a.score ? b : a));
+  const bestPct = Math.round((best.score / best.total) * 100);
+
+  let praise = '👏 Yaxshi faollik!';
+  if (avgPct >= 80) praise = '🎉 Zo\'r natijalar!';
+  else if (avgPct < 40) praise = '💪 Ko\'proq mashq qilish kerak.';
+
+  await ctx.reply(
+    `📊 Test statistikasi\n\n` +
+    `👥 Ishtirokchilar: ${rows.length} kishi\n` +
+    `📈 O'rtacha natija: ${avgPct}%\n` +
+    `🏆 Eng yaxshi: ${best.username || best.user_id} — ${best.score}/${best.total} (${bestPct}%)\n\n` +
+    `${praise}\n\n` +
+    `(Faqat har kimning birinchi urinishi hisoblangan)`
+  );
 });
 
 // ---------- Bu testni boshlash tugmasi (kartadan) ----------
@@ -589,7 +614,8 @@ bot.action(/start_dm_(\d+)/, async (ctx) => {
   const userId = ctx.from.id;
   const allowed = await isSoloAllowed(userId);
   if (!allowed) return ctx.reply('Bu bot faqat belgilangan guruh a\'zolari uchun.');
-  await startDmQuiz(userId, quizId);
+  const username = displayName(ctx.from);
+  await startDmQuiz(userId, quizId, username);
 });
 
 // ---------- /start ----------
@@ -600,7 +626,8 @@ bot.start(async (ctx) => {
     const userId = ctx.from.id;
     const allowed = await isSoloAllowed(userId);
     if (!allowed) return ctx.reply('Bu bot faqat belgilangan guruh a\'zolari uchun.');
-    return startDmQuiz(userId, quizId);
+    const username = displayName(ctx.from);
+    return startDmQuiz(userId, quizId, username);
   }
 
   if (isAdmin(ctx)) {
