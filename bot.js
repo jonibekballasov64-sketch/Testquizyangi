@@ -45,6 +45,7 @@ function parseQuestions(rawText) {
     let questionLines = [];
     const options = [];
     let correctLetter = null;
+    let explanationLines = [];
 
     for (const line of lines) {
       if (line.startsWith('⁉️')) {
@@ -67,19 +68,25 @@ function parseQuestions(rawText) {
           const found = options.find(o => o.text.toLowerCase() === cleaned.toLowerCase());
           if (found) correctLetter = found.letter;
         }
+      } else if (line.startsWith('⚠️')) {
+        explanationLines.push(line.replace(/^⚠️/, '').trim());
       } else if (options.length === 0) {
         questionLines.push(line);
+      } else if (correctLetter !== null) {
+        explanationLines.push(line);
       }
     }
 
     const questionText = questionLines.join(' ').replace(/^\d+[\.\)]\s*/, '').trim();
     const correctIndex = options.findIndex(o => o.letter === correctLetter);
+    const explanation = explanationLines.join(' ').trim();
 
     if (questionText && options.length >= 2 && correctIndex !== -1) {
       questions.push({
         question: questionText,
         options: options.map(o => o.text),
-        correctIndex
+        correctIndex,
+        explanation: explanation || null
       });
     }
   }
@@ -192,7 +199,7 @@ bot.on('text', async (ctx, next) => {
       state.step = 'questions';
       return ctx.reply(
         'Endi savollarni yuboring. Format:\n\n' +
-        '⁉️1. Savol matni\n🔷️A) variant\n🔷️B) variant\n🔷️C) variant\n🔷️D) variant\n✅️C\n\n' +
+        '⁉️1. Savol matni\n🔷️A) variant\n🔷️B) variant\n🔷️C) variant\n🔷️D) variant\n✅️C\n⚠️ Izoh (ixtiyoriy)\n\n' +
         'Bir nechtasini ketma-ket yuborishingiz mumkin.'
       );
     }
@@ -268,8 +275,8 @@ bot.action(/yq_timer_(\d+)/, async (ctx) => {
     let order = 0;
     for (const q of state.questions) {
       await client.query(
-        'INSERT INTO questions (quiz_id, question_text, options, correct_index, order_index) VALUES ($1,$2,$3,$4,$5)',
-        [quizId, q.question, JSON.stringify(q.options), q.correctIndex, order++]
+        'INSERT INTO questions (quiz_id, question_text, options, correct_index, order_index, explanation) VALUES ($1,$2,$3,$4,$5,$6)',
+        [quizId, q.question, JSON.stringify(q.options), q.correctIndex, order++, q.explanation]
       );
     }
     await client.query('COMMIT');
@@ -293,7 +300,8 @@ async function loadQuiz(quizId) {
   quiz.questions = qRes.rows.map(r => ({
     text: r.question_text,
     options: r.options,
-    correctIndex: r.correct_index
+    correctIndex: r.correct_index,
+    explanation: r.explanation
   }));
   return quiz;
 }
@@ -305,10 +313,23 @@ function buildRuntimeQuestions(quiz) {
       const indexed = q.options.map((text, i) => ({ text, orig: i }));
       const shuffled = shuffleArray(indexed);
       const newCorrect = shuffled.findIndex(o => o.orig === q.correctIndex);
-      return { text: q.text, options: shuffled.map(o => o.text), correctIndex: newCorrect };
+      return { text: q.text, options: shuffled.map(o => o.text), correctIndex: newCorrect, explanation: q.explanation };
     });
   }
   return qs;
+}
+
+function buildExplanationsText(questions) {
+  const withExp = questions
+    .map((q, i) => ({ n: i + 1, text: q.text, explanation: q.explanation }))
+    .filter(q => q.explanation);
+  if (withExp.length === 0) return null;
+
+  let text = '⚠️ Izohlar:\n\n';
+  for (const q of withExp) {
+    text += `${q.n}. ${q.text}\n${q.explanation}\n\n`;
+  }
+  return text.trim();
 }
 
 const pollMeta = new Map(); // poll_id -> meta
@@ -418,12 +439,20 @@ async function advanceDm(userId) {
   session.index++;
 
   if (session.index >= session.questions.length) {
+    const questions = session.questions;
+    const score = session.score;
     dmSessions.delete(userId);
     await pool.query(
       'INSERT INTO attempts (quiz_id, user_id, username, score, total) VALUES ($1,$2,$3,$4,$5)',
-      [session.quizId, userId, session.username, session.score, session.questions.length]
+      [session.quizId, userId, session.username, score, questions.length]
     );
-    return bot.telegram.sendMessage(userId, `🏁 Test yakunlandi.\nNatija: ${session.score}/${session.questions.length}`);
+    await bot.telegram.sendMessage(userId, `🏁 Test yakunlandi.\nNatija: ${score}/${questions.length}`);
+
+    const expText = buildExplanationsText(questions);
+    if (expText) {
+      await bot.telegram.sendMessage(userId, expText);
+    }
+    return;
   }
 
   await sendDmQuestion(userId);
@@ -529,6 +558,11 @@ async function startGroupQuiz(chatId, quizId) {
     });
   }
   await bot.telegram.sendMessage(chatId, text);
+
+  const expText = buildExplanationsText(questions);
+  if (expText) {
+    await bot.telegram.sendMessage(chatId, expText);
+  }
 
   for (const [userId, data] of results) {
     await pool.query(
