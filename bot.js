@@ -60,8 +60,9 @@ function parseQuestions(rawText) {
           options.push({ letter, text: cleaned });
         }
       } else if (line.startsWith('✅')) {
-        const cleaned = line.replace(/^✅️?/, '').trim();
-        const m = cleaned.match(/^([A-D])/i);
+        let cleaned = line.replace(/^✅️?/, '').trim();
+        cleaned = cleaned.replace(/^javob\s*:?\s*/i, '').trim();
+        const m = cleaned.match(/^([A-D])\b/i);
         if (m) {
           correctLetter = m[1].toUpperCase();
         } else {
@@ -461,6 +462,7 @@ async function advanceDm(userId) {
 // ==================== GURUH REJIMI ====================
 const groupWaitingRooms = new Map(); // chatId -> { quizId, participants: Set, messageId, started }
 const groupActiveSessions = new Map(); // chatId -> boolean
+const groupQueues = new Map(); // chatId -> [quizId, quizId, ...]
 
 bot.action(/pick_group_(\d+)/, async (ctx) => {
   await ctx.answerCbQuery();
@@ -481,7 +483,11 @@ bot.action(/group_go_(\d+)_(-?\d+)/, async (ctx) => {
   const chatId = ctx.match[2];
 
   if (groupActiveSessions.get(chatId)) {
-    return ctx.reply('Bu guruhda hozir boshqa test ketyapti.');
+    const queue = groupQueues.get(chatId) || [];
+    queue.push(quizId);
+    groupQueues.set(chatId, queue);
+    const position = queue.length + 1; // hozirgi ishlayotgani 1-o'rin hisoblanadi
+    return ctx.reply(`Bu guruhda hozir test ketyapti. Yangi test navbatga qo'yildi (${position}-navbat).`);
   }
 
   const quiz = await loadQuiz(quizId);
@@ -528,7 +534,7 @@ async function startGroupQuiz(chatId, quizId) {
   const questions = buildRuntimeQuestions(quiz);
   const scores = new Map(); // userId -> { score, username }
 
-  await bot.telegram.sendMessage(chatId, `🚀 Test boshlandi! Omad!`);
+  await bot.telegram.sendMessage(chatId, `🚀 "${quiz.title}" testi boshlandi! Omad!`);
 
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
@@ -573,6 +579,16 @@ async function startGroupQuiz(chatId, quizId) {
 
   groupWaitingRooms.delete(chatId);
   groupActiveSessions.delete(chatId);
+
+  const queue = groupQueues.get(chatId) || [];
+  if (queue.length > 0) {
+    const nextQuizId = queue.shift();
+    groupQueues.set(chatId, queue);
+    await bot.telegram.sendMessage(chatId, `⏳ Navbatdagi test 30 soniyadan so'ng avtomatik boshlanadi.`);
+    setTimeout(() => {
+      startGroupQuiz(chatId, nextQuizId);
+    }, 30000);
+  }
 }
 
 // ---------- Poll javoblari (umumiy) ----------
