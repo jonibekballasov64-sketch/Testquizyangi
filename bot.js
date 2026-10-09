@@ -413,7 +413,8 @@ async function handleDmTimeout(userId, index) {
     `⏱ Vaqt tugadi. To'g'ri javob: ${q.options[q.correctIndex]}`
   );
 
-  if (session.missStreak >= 3) {
+  // Admin uchun cheklov yo'q: 3 ta ketma-ket javobsiz qolsa ham to'xtamaydi
+  if (String(userId) !== ADMIN_ID && session.missStreak >= 3) {
     dmSessions.set(userId, { ...session, paused: true });
     return bot.telegram.sendMessage(
       userId,
@@ -482,12 +483,14 @@ bot.action(/group_go_(\d+)_(-?\d+)/, async (ctx) => {
   const quizId = parseInt(ctx.match[1], 10);
   const chatId = ctx.match[2];
 
-  if (groupActiveSessions.get(chatId)) {
+  const isBusy = groupActiveSessions.get(chatId) || groupWaitingRooms.has(chatId);
+
+  if (isBusy) {
     const queue = groupQueues.get(chatId) || [];
     queue.push(quizId);
     groupQueues.set(chatId, queue);
-    const position = queue.length + 1; // hozirgi ishlayotgani 1-o'rin hisoblanadi
-    return ctx.reply(`Bu guruhda hozir test ketyapti. Yangi test navbatga qo'yildi (${position}-navbat).`);
+    const position = queue.length + 1; // hozirgi ishlayotgani/kutayotgani 1-o'rin hisoblanadi
+    return ctx.reply(`Bu guruhda hozir test bor. Yangi test navbatga qo'yildi (${position}-navbat).`);
   }
 
   const quiz = await loadQuiz(quizId);
