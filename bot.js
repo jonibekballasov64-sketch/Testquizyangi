@@ -109,6 +109,19 @@ async function isSoloAllowed(userId) {
   }
 }
 
+// Savol izohini yuborish (yakka va guruh uchun umumiy)
+async function sendExplanation(chatId, q, number) {
+  if (!q.explanation) return;
+  try {
+    await bot.telegram.sendMessage(
+      chatId,
+      truncate(`⚠️ ${number}-savol izohi:\n\n${q.explanation}`, 4000)
+    );
+  } catch (e) {
+    console.error('Izoh yuborilmadi:', e.message);
+  }
+}
+
 // ---------- Bot qaysi guruhlarga admin ekanini kuzatish ----------
 bot.on('my_chat_member', async (ctx) => {
   const chat = ctx.myChatMember.chat;
@@ -320,19 +333,6 @@ function buildRuntimeQuestions(quiz) {
   return qs;
 }
 
-function buildExplanationsText(questions) {
-  const withExp = questions
-    .map((q, i) => ({ n: i + 1, text: q.text, explanation: q.explanation }))
-    .filter(q => q.explanation);
-  if (withExp.length === 0) return null;
-
-  let text = '⚠️ Izohlar:\n\n';
-  for (const q of withExp) {
-    text += `${q.n}. ${q.text}\n${q.explanation}\n\n`;
-  }
-  return text.trim();
-}
-
 const pollMeta = new Map(); // poll_id -> meta
 
 // ==================== YAKKA (DM) REJIM ====================
@@ -396,6 +396,9 @@ async function handleDmAnswered(userId, isCorrect) {
   if (isCorrect) session.score++;
   session.missStreak = 0;
 
+  // Javob belgilandi: izohi bo'lsa darhol yuboriladi
+  await sendExplanation(userId, session.questions[session.index], session.index + 1);
+
   await advanceDm(userId);
 }
 
@@ -412,6 +415,9 @@ async function handleDmTimeout(userId, index) {
     userId,
     `⏱ Vaqt tugadi. To'g'ri javob: ${q.options[q.correctIndex]}`
   );
+
+  // Belgilanmadi, vaqt tugadi: izohi bo'lsa darhol yuboriladi
+  await sendExplanation(userId, q, session.index + 1);
 
   // Admin uchun cheklov yo'q: 3 ta ketma-ket javobsiz qolsa ham to'xtamaydi
   if (String(userId) !== ADMIN_ID && session.missStreak >= 3) {
@@ -449,11 +455,6 @@ async function advanceDm(userId) {
       [session.quizId, userId, session.username, score, questions.length]
     );
     await bot.telegram.sendMessage(userId, `🏁 Test yakunlandi.\nNatija: ${score}/${questions.length}`);
-
-    const expText = buildExplanationsText(questions);
-    if (expText) {
-      await bot.telegram.sendMessage(userId, expText);
-    }
     return;
   }
 
@@ -554,6 +555,9 @@ async function startGroupQuiz(chatId, quizId) {
     pollMeta.set(sent.poll.id, { mode: 'group', chatId, index: i, correctIndex: q.correctIndex, scores });
     await sleep((quiz.timer_seconds + 2) * 1000);
     pollMeta.delete(sent.poll.id);
+
+    // Savol vaqti tugadi: izohi bo'lsa darhol guruhga tashlanadi, keyin keyingi savol
+    await sendExplanation(chatId, q, i + 1);
   }
 
   const results = [...scores.entries()].sort((a, b) => b[1].score - a[1].score);
@@ -567,11 +571,6 @@ async function startGroupQuiz(chatId, quizId) {
     });
   }
   await bot.telegram.sendMessage(chatId, text);
-
-  const expText = buildExplanationsText(questions);
-  if (expText) {
-    await bot.telegram.sendMessage(chatId, expText);
-  }
 
   for (const [userId, data] of results) {
     await pool.query(
