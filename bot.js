@@ -51,7 +51,10 @@ async function withRetry(fn, tries = 6) {
   }
 }
 
-process.on('unhandledRejection', (err) => console.error('Kutilmagan xato:', err && err.message));
+process.on('unhandledRejection', (err) => {
+  console.error('Kutilmagan xato:', err && err.message);
+  if (err && /409|Conflict/.test(String(err.message))) setTimeout(() => process.exit(1), 3000);
+});
 
 function parseQuestions(rawText) {
   const text = rawText.replace(/\r\n/g, '\n');
@@ -713,7 +716,11 @@ bot.start(async (ctx) => {
   ctx.reply('Salom! Testni boshlash uchun sizga yuborilgan link orqali kiring.');
 });
 
-bot.launch();
+bot.launch().catch((err) => {
+  // Polling to'xtasa (masalan 409: eski nusxa hali ishlayapti) — jarayonni yopamiz, Railway qayta ishga tushiradi
+  console.error('Polling to\'xtadi:', err && err.message);
+  setTimeout(() => process.exit(1), 3000);
+});
 console.log('Bot ishga tushdi.');
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
