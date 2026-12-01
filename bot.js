@@ -542,7 +542,7 @@ async function startGroupQuiz(chatId, quizId) {
 
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
-    const questionText = truncate(`[${i + 1}/${questions.length}] ${q.text}`, 300);
+    const questionText = truncate(q.text, 300);
     const opts = q.options.slice(0, 10).map(o => truncate(o, 100));
 
     const sent = await bot.telegram.sendPoll(chatId, questionText, opts, {
