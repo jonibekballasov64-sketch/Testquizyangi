@@ -11,7 +11,7 @@ if (!ADMIN_ID) { console.error('ADMIN_ID yo\'q'); process.exit(1); }
 if (!GROUP_ID) { console.error('GROUP_ID yo\'q'); process.exit(1); }
 
 const bot = new Telegraf(BOT_TOKEN);
-const TIMER_OPTIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
+const TIMER_OPTIONS = [2, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
 const MEDALS = ['🥇', '🥈', '🥉'];
 
 // ---------- Yordamchi funksiyalar ----------
@@ -372,7 +372,7 @@ async function sendDmQuestion(userId) {
     type: 'quiz',
     correct_option_id: q.correctIndex,
     is_anonymous: false,
-    open_period: session.timer
+    open_period: Math.max(5, session.timer)
   });
 
   session.currentPollId = sent.poll.id;
@@ -549,11 +549,18 @@ async function startGroupQuiz(chatId, quizId) {
       type: 'quiz',
       correct_option_id: q.correctIndex,
       is_anonymous: false,
-      open_period: quiz.timer_seconds
+      open_period: Math.max(5, quiz.timer_seconds)
     });
 
     pollMeta.set(sent.poll.id, { mode: 'group', chatId, index: i, correctIndex: q.correctIndex, scores });
-    await sleep((quiz.timer_seconds + 2) * 1000);
+    if (quiz.timer_seconds < 5) {
+      // Telegram open_period kamida 5s: qisqa taymerda so'rovnomani o'zimiz yopamiz
+      await sleep(quiz.timer_seconds * 1000);
+      try { await bot.telegram.stopPoll(chatId, sent.message_id); } catch (e) {}
+      await sleep(500);
+    } else {
+      await sleep((quiz.timer_seconds + 2) * 1000);
+    }
     pollMeta.delete(sent.poll.id);
 
     // Savol vaqti tugadi: izohi bo'lsa darhol guruhga tashlanadi, keyin keyingi savol
