@@ -35,6 +35,24 @@ function displayName(user) {
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+// Telegram 429 (Too Many Requests) bo'lsa, kutib qayta urinish
+async function withRetry(fn, tries = 6) {
+  for (let t = 0; ; t++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const wait = e && e.response && e.response.parameters && e.response.parameters.retry_after;
+      if (e && e.response && e.response.error_code === 429 && t < tries) {
+        await sleep((wait || 5) * 1000 + 1000);
+        continue;
+      }
+      throw e;
+    }
+  }
+}
+
+process.on('unhandledRejection', (err) => console.error('Kutilmagan xato:', err && err.message));
+
 function parseQuestions(rawText) {
   const text = rawText.replace(/\r\n/g, '\n');
   const blocks = text.split(/(?=⁉️)/u).map(b => b.trim()).filter(b => b.startsWith('⁉️'));
@@ -113,10 +131,10 @@ async function isSoloAllowed(userId) {
 async function sendExplanation(chatId, q, number) {
   if (!q.explanation) return;
   try {
-    await bot.telegram.sendMessage(
+    await withRetry(() => bot.telegram.sendMessage(
       chatId,
       truncate(`⚠️ ${number}-savol izohi:\n\n${q.explanation}`, 4000)
-    );
+    ));
   } catch (e) {
     console.error('Izoh yuborilmadi:', e.message);
   }
@@ -545,19 +563,19 @@ async function startGroupQuiz(chatId, quizId) {
     const questionText = truncate(q.text, 300);
     const opts = q.options.slice(0, 10).map(o => truncate(o, 100));
 
-    const sent = await bot.telegram.sendPoll(chatId, questionText, opts, {
+    const sent = await withRetry(() => bot.telegram.sendPoll(chatId, questionText, opts, {
       type: 'quiz',
       correct_option_id: q.correctIndex,
       is_anonymous: false,
       open_period: Math.max(5, quiz.timer_seconds)
-    });
+    }));
 
     pollMeta.set(sent.poll.id, { mode: 'group', chatId, index: i, correctIndex: q.correctIndex, scores });
     if (quiz.timer_seconds < 5) {
       // Telegram open_period kamida 5s: qisqa taymerda so'rovnomani o'zimiz yopamiz
       await sleep(quiz.timer_seconds * 1000);
-      try { await bot.telegram.stopPoll(chatId, sent.message_id); } catch (e) {}
-      await sleep(500);
+      try { await withRetry(() => bot.telegram.stopPoll(chatId, sent.message_id)); } catch (e) {}
+      await sleep(2500); // guruhga tezlik chegarasi (taxminan 20 xabar/daqiqa)
     } else {
       await sleep((quiz.timer_seconds + 2) * 1000);
     }
