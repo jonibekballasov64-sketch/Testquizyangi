@@ -11,7 +11,7 @@ if (!ADMIN_ID) { console.error('ADMIN_ID yo\'q'); process.exit(1); }
 if (!GROUP_ID) { console.error('GROUP_ID yo\'q'); process.exit(1); }
 
 const bot = new Telegraf(BOT_TOKEN);
-const TIMER_OPTIONS = [10, 15, 20, 25, 30, 35, 40, 45, 50];
+const TIMER_OPTIONS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
 const MEDALS = ['🥇', '🥈', '🥉'];
 
 // ---------- Yordamchi funksiyalar ----------
@@ -499,7 +499,7 @@ bot.action(/group_go_(\d+)_(-?\d+)/, async (ctx) => {
 
   const sent = await bot.telegram.sendMessage(
     chatId,
-    `🎯 "${quiz.title}" testi boshlanmoqchi!\n${quiz.questions.length} ta savol, har biriga ${quiz.timer_seconds} soniya.\n\nIshtirok etish uchun "Tayyorman" tugmasini bosing (kamida 2 kishi kerak).\n\n👥 Tayyor: 0`,
+    `🎯 "${quiz.title}" testi boshlanmoqchi!\n${quiz.questions.length} ta savol, har biriga ${quiz.timer_seconds} soniya.\n\nIshtirok etish uchun "Tayyorman" tugmasini bosing (bitta kishi bossa ham boshlanadi).\n\n👥 Tayyor: 0`,
     Markup.inlineKeyboard([[Markup.button.callback('✅ Tayyorman', `group_ready_${quizId}_${chatId}`)]])
   );
 
@@ -507,7 +507,7 @@ bot.action(/group_go_(\d+)_(-?\d+)/, async (ctx) => {
     quizId, participants: new Set(), messageId: sent.message_id, started: false
   });
 
-  await ctx.reply(`Test "${quiz.title}" guruhga yuborildi. Kamida 2 kishi qo'shilishini kutmoqda.`);
+  await ctx.reply(`Test "${quiz.title}" guruhga yuborildi. Birinchi bosgan kishi bilan boshlanadi.`);
 });
 
 bot.action(/group_ready_(\d+)_(-?\d+)/, async (ctx) => {
@@ -521,12 +521,12 @@ bot.action(/group_ready_(\d+)_(-?\d+)/, async (ctx) => {
   try {
     await bot.telegram.editMessageText(
       chatId, room.messageId, undefined,
-      `🎯 Test boshlanmoqchi!\n\nIshtirok etish uchun "Tayyorman" tugmasini bosing (kamida 2 kishi kerak).\n\n👥 Tayyor: ${room.participants.size}`,
+      `🎯 Test boshlanmoqchi!\n\nIshtirok etish uchun "Tayyorman" tugmasini bosing (bitta kishi bossa ham boshlanadi).\n\n👥 Tayyor: ${room.participants.size}`,
       Markup.inlineKeyboard([[Markup.button.callback('✅ Tayyorman', `group_ready_${room.quizId}_${chatId}`)]])
     );
   } catch (e) {}
 
-  if (room.participants.size >= 2 && !room.started) {
+  if (room.participants.size >= 1 && !room.started) {
     room.started = true;
     startGroupQuiz(chatId, room.quizId);
   }
